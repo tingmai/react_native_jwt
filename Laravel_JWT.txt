@@ -1,0 +1,1355 @@
+Project Structure
+
+
+laravel-jwt-app/
+├── app/
+│   ├── Http/
+│   │   ├── Controllers/
+│   │   │   ├── API/
+│   │   │   │   ├── AuthController.php
+│   │   │   │   ├── DashboardController.php
+│   │   │   │   └── UserController.php
+│   │   │   └── Web/
+│   │   │       └── UserWebController.php
+│   │   ├── Middleware/
+│   │   │   ├── JwtMiddleware.php
+│   │   │   └── RoleMiddleware.php
+│   │   └── Kernel.php
+│   ├── Models/
+│   │   └── User.php
+│   └── Providers/
+│       └── AuthServiceProvider.php
+├── config/
+│   ├── auth.php
+│   └── jwt.php
+├── database/
+│   ├── migrations/
+│   │   └── create_users_table.php
+│   └── seeders/
+│       └── UserSeeder.php
+├── routes/
+│   ├── api.php
+│   └── web.php
+├── resources/
+│   └── views/
+│       └── users/
+│           ├── index.blade.php
+│           ├── create.blade.php
+│           ├── edit.blade.php
+│           ├── details.blade.php
+│           └── user_api_endpoints.blade.php
+├── .env
+└── composer.json
+
+
+=========================================
+Step 1: Install Laravel and Required Packages
+==========================================
+
+commands:
+
+composer create-project laravel/laravel laravel-jwt-app
+cd laravel-jwt-app
+composer require tymon/jwt-auth
+composer require laravel/ui
+php artisan ui bootstrap --auth
+npm install && npm run build
+
+==========
+Details:
+
+# Create Laravel 12 project
+composer create-project laravel/laravel laravel12-jwt-api
+
+# Navigate to project
+cd laravel12-jwt-api
+
+# Install JWT package
+composer require tymon/jwt-auth
+
+# Publish JWT config
+php artisan vendor:publish --provider="Tymon\JWTAuth\Providers\LaravelServiceProvider"
+
+# Generate JWT secret
+php artisan jwt:secret
+
+=====================================
+
+Step 2: JWT Configuration
+====================================
+
+
+config/jwt.php
+php
+<?php
+
+return [
+    'secret' => env('JWT_SECRET'),
+    'ttl' => env('JWT_TTL', 60),
+    'refresh_ttl' => env('JWT_REFRESH_TTL', 20160),
+    'algo' => env('JWT_ALGO', 'HS256'),
+    'required_claims' => ['iss', 'iat', 'exp', 'nbf', 'sub', 'jti'],
+    'blacklist_enabled' => env('JWT_BLACKLIST_ENABLED', true),
+    'providers' => [
+        'jwt' => Tymon\JWTAuth\Providers\JWT\Lcobucci::class,
+        'auth' => Tymon\JWTAuth\Providers\Auth\Illuminate::class,
+        'storage' => Tymon\JWTAuth\Providers\Storage\Illuminate::class,
+    ],
+];
+
+
+=============================
+.env file additions
+==========================
+
+
+env
+JWT_SECRET=your-secret-key-here
+JWT_TTL=60
+JWT_REFRESH_TTL=20160
+JWT_ALGO=HS256
+
+# Generate JWT secret key
+# Run: php artisan jwt:secret
+
+
+=============================
+Step 3: User Model
+=============================
+app/Models/User.php
+php
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+use Tymon\JWTAuth\Contracts\JWTSubject;
+
+class User extends Authenticatable implements JWTSubject
+{
+    use HasFactory, Notifiable;
+
+    protected $fillable = [
+        'fullname',
+        'email',
+        'password',
+        'role',
+        'department',
+        'position',
+        'photo'
+    ];
+
+    protected $hidden = [
+        'password',
+        'remember_token',
+    ];
+
+    protected $casts = [
+        'email_verified_at' => 'datetime',
+    ];
+
+    public function getJWTIdentifier()
+    {
+        return $this->getKey();
+    }
+
+    public function getJWTCustomClaims()
+    {
+        return [
+            'role' => $this->role,
+            'fullname' => $this->fullname
+        ];
+    }
+
+    public function isAdmin()
+    {
+        return $this->role === 'admin';
+    }
+
+    public function isEngineer()
+    {
+        return $this->role === 'engineer';
+    }
+
+    public function isWorker()
+    {
+        return $this->role === 'worker';
+    }
+}
+
+=============================
+Step 4: Migration
+=============================
+
+
+database/migrations/2024_01_01_000000_create_users_table.php
+php
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up()
+    {
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('fullname');
+            $table->string('email')->unique();
+            $table->string('password');
+            $table->enum('role', ['admin', 'engineer', 'worker'])->default('worker');
+            $table->string('department')->nullable();
+            $table->string('position')->nullable();
+            $table->string('photo')->nullable();
+            $table->rememberToken();
+            $table->timestamps();
+        });
+    }
+
+    public function down()
+    {
+        Schema::dropIfExists('users');
+    }
+};
+
+=============================
+Step 5: Middleware
+=============================
+
+app/Http/Middleware/JwtMiddleware.php
+
+
+
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use JWTAuth;
+use Exception;
+use Tymon\JWTAuth\Http\Middleware\BaseMiddleware;
+
+class JwtMiddleware extends BaseMiddleware
+{
+    public function handle($request, Closure $next)
+    {
+        try {
+            $user = JWTAuth::parseToken()->authenticate();
+        } catch (Exception $e) {
+            if ($e instanceof \Tymon\JWTAuth\Exceptions\TokenInvalidException) {
+                return response()->json(['error' => 'Token is Invalid'], 401);
+            } else if ($e instanceof \Tymon\JWTAuth\Exceptions\TokenExpiredException) {
+                return response()->json(['error' => 'Token is Expired'], 401);
+            } else {
+                return response()->json(['error' => 'Authorization Token not found'], 401);
+            }
+        }
+        return $next($request);
+    }
+}
+
+=============================
+app/Http/Middleware/RoleMiddleware.php
+=============================
+
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use JWTAuth;
+
+class RoleMiddleware
+{
+    public function handle($request, Closure $next, ...$roles)
+    {
+        try {
+            $user = JWTAuth::parseToken()->authenticate();
+            
+            if (!$user) {
+                return response()->json(['error' => 'User not found'], 404);
+            }
+            
+            if (!in_array($user->role, $roles)) {
+                return response()->json(['error' => 'Unauthorized - Insufficient permissions'], 403);
+            }
+            
+            return $next($request);
+        } catch (\Exception $e) {
+            return response()->json(['error' => 'Authentication failed'], 401);
+        }
+    }
+}
+
+=============================
+Step 6: API Controllers
+=============================
+
+app/Http/Controllers/API/AuthController.php
+
+<?php
+
+namespace App\Http\Controllers\API;
+
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Validator;
+use JWTAuth;
+use Tymon\JWTAuth\Exceptions\JWTException;
+
+class AuthController extends Controller
+{
+    public function register(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'fullname' => 'required|string|max:255',
+            'email' => 'required|string|email|max:255|unique:users',
+            'password' => 'required|string|min:6|confirmed',
+            'role' => 'required|in:admin,engineer,worker',
+            'department' => 'nullable|string|max:255',
+            'position' => 'nullable|string|max:255'
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 400);
+        }
+
+        $user = User::create([
+            'fullname' => $request->fullname,
+            'email' => $request->email,
+            'password' => Hash::make($request->password),
+            'role' => $request->role,
+            'department' => $request->department,
+            'position' => $request->position,
+            'photo' => $request->photo ?? null
+        ]);
+
+        $token = JWTAuth::fromUser($user);
+
+        return response()->json([
+            'message' => 'User registered successfully',
+            'user' => $user,
+            'token' => $token
+        ], 201);
+    }
+
+    public function login(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'email' => 'required|email',
+            'password' => 'required|string|min:6'
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 400);
+        }
+
+        $credentials = $request->only('email', 'password');
+
+        try {
+            if (!$token = JWTAuth::attempt($credentials)) {
+                return response()->json(['error' => 'Invalid credentials'], 401);
+            }
+        } catch (JWTException $e) {
+            return response()->json(['error' => 'Could not create token'], 500);
+        }
+
+        $user = JWTAuth::user();
+
+        return response()->json([
+            'message' => 'Login successful',
+            'user' => $user,
+            'token' => $token,
+            'token_type' => 'bearer',
+            'expires_in' => config('jwt.ttl') * 60
+        ]);
+    }
+
+    public function profile(Request $request)
+    {
+        try {
+            $user = JWTAuth::parseToken()->authenticate();
+            return response()->json(['user' => $user]);
+        } catch (\Exception $e) {
+            return response()->json(['error' => 'User not found'], 404);
+        }
+    }
+
+    public function adminDashboard()
+    {
+        $users = User::all();
+        $stats = [
+            'total_users' => $users->count(),
+            'total_admins' => $users->where('role', 'admin')->count(),
+            'total_engineers' => $users->where('role', 'engineer')->count(),
+            'total_workers' => $users->where('role', 'worker')->count()
+        ];
+        
+        return response()->json([
+            'message' => 'Welcome to Admin Dashboard',
+            'stats' => $stats,
+            'users' => $users
+        ]);
+    }
+
+    public function engineerDashboard()
+    {
+        $users = User::whereIn('role', ['engineer', 'worker'])->get();
+        
+        return response()->json([
+            'message' => 'Welcome to Engineer Dashboard',
+            'users' => $users
+        ]);
+    }
+
+    public function workerDashboard()
+    {
+        return response()->json([
+            'message' => 'Welcome to Worker Dashboard',
+            'user' => JWTAuth::user()
+        ]);
+    }
+
+    public function logout()
+    {
+        try {
+            JWTAuth::invalidate(JWTAuth::getToken());
+            return response()->json(['message' => 'Successfully logged out']);
+        } catch (\Exception $e) {
+            return response()->json(['error' => 'Failed to logout'], 500);
+        }
+    }
+}
+
+=============================
+app/Http/Controllers/API/UserController.php (CRUD Operations)
+=============================
+<?php
+
+namespace App\Http\Controllers\API;
+
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Validator;
+use JWTAuth;
+
+class UserController extends Controller
+{
+    public function index()
+    {
+        $users = User::all();
+        return response()->json(['users' => $users]);
+    }
+
+    public function store(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'fullname' => 'required|string|max:255',
+            'email' => 'required|string|email|max:255|unique:users',
+            'password' => 'required|string|min:6',
+            'role' => 'required|in:admin,engineer,worker',
+            'department' => 'nullable|string|max:255',
+            'position' => 'nullable|string|max:255'
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 400);
+        }
+
+        $user = User::create([
+            'fullname' => $request->fullname,
+            'email' => $request->email,
+            'password' => Hash::make($request->password),
+            'role' => $request->role,
+            'department' => $request->department,
+            'position' => $request->position,
+            'photo' => $request->photo
+        ]);
+
+        return response()->json(['message' => 'User created successfully', 'user' => $user], 201);
+    }
+
+    public function show($id)
+    {
+        $user = User::find($id);
+        if (!$user) {
+            return response()->json(['error' => 'User not found'], 404);
+        }
+        return response()->json(['user' => $user]);
+    }
+
+    public function update(Request $request, $id)
+    {
+        $user = User::find($id);
+        if (!$user) {
+            return response()->json(['error' => 'User not found'], 404);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'fullname' => 'sometimes|string|max:255',
+            'email' => 'sometimes|string|email|max:255|unique:users,email,' . $id,
+            'password' => 'sometimes|string|min:6',
+            'role' => 'sometimes|in:admin,engineer,worker',
+            'department' => 'nullable|string|max:255',
+            'position' => 'nullable|string|max:255'
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 400);
+        }
+
+        if ($request->has('fullname')) $user->fullname = $request->fullname;
+        if ($request->has('email')) $user->email = $request->email;
+        if ($request->has('password')) $user->password = Hash::make($request->password);
+        if ($request->has('role')) $user->role = $request->role;
+        if ($request->has('department')) $user->department = $request->department;
+        if ($request->has('position')) $user->position = $request->position;
+        if ($request->has('photo')) $user->photo = $request->photo;
+        
+        $user->save();
+
+        return response()->json(['message' => 'User updated successfully', 'user' => $user]);
+    }
+
+    public function destroy($id)
+    {
+        $user = User::find($id);
+        if (!$user) {
+            return response()->json(['error' => 'User not found'], 404);
+        }
+        
+        $user->delete();
+        return response()->json(['message' => 'User deleted successfully']);
+    }
+}
+
+=============================
+Step 7: Web Controllers (Blade Views)
+=============================
+
+app/Http/Controllers/Web/UserWebController.php
+
+<?php
+
+namespace App\Http\Controllers\Web;
+
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\Request;
+
+class UserWebController extends Controller
+{
+    public function index()
+    {
+        $users = User::all();
+        return view('users.index', compact('users'));
+    }
+
+    public function create()
+    {
+        return view('users.create');
+    }
+
+    public function edit($id)
+    {
+        $user = User::findOrFail($id);
+        return view('users.edit', compact('user'));
+    }
+
+    public function details($id)
+    {
+        $user = User::findOrFail($id);
+        return view('users.details', compact('user'));
+    }
+
+    public function apiEndpoints()
+    {
+        return view('users.user_api_endpoints');
+    }
+}
+
+=============================
+Step 8: Blade Templates
+=============================
+resources/views/layouts/app.blade.php
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>@yield('title', 'User Management')</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+        <div class="container">
+            <a class="navbar-brand" href="{{ route('users.index') }}">User Management</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav">
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ route('users.index') }}">Users</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ route('users.create') }}">Create User</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ route('users.api-endpoints') }}">API Endpoints</a>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+    <div class="container mt-4">
+        @yield('content')
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
+
+=============================
+resources/views/users/index.blade.php
+=============================
+
+@extends('layouts.app')
+
+@section('title', 'User List')
+
+@section('content')
+<div class="card">
+    <div class="card-header">
+        <h3>User Management System</h3>
+    </div>
+    <div class="card-body">
+        @if(session('success'))
+            <div class="alert alert-success">{{ session('success') }}</div>
+        @endif
+        
+        <table class="table table-bordered table-striped">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Photo</th>
+                    <th>Full Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Department</th>
+                    <th>Position</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($users as $user)
+                <tr>
+                    <td>{{ $user->id }}</td>
+                    <td>
+                        @if($user->photo)
+                            <img src="{{ $user->photo }}" width="50" height="50" class="rounded-circle">
+                        @else
+                            <i class="fas fa-user-circle fa-2x"></i>
+                        @endif
+                    </td>
+                    <td>{{ $user->fullname }}</td>
+                    <td>{{ $user->email }}</td>
+                    <td>
+                        <span class="badge bg-{{ $user->role == 'admin' ? 'danger' : ($user->role == 'engineer' ? 'warning' : 'info') }}">
+                            {{ ucfirst($user->role) }}
+                        </span>
+                    </td>
+                    <td>{{ $user->department ?? 'N/A' }}</td>
+                    <td>{{ $user->position ?? 'N/A' }}</td>
+                    <td>
+                        <a href="{{ route('users.details', $user->id) }}" class="btn btn-sm btn-info">View</a>
+                        <a href="{{ route('users.edit', $user->id) }}" class="btn btn-sm btn-primary">Edit</a>
+                        <form action="{{ route('users.destroy', $user->id) }}" method="POST" style="display:inline">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Are you sure?')">Delete</button>
+                        </form>
+                    </td>
+                </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+</div>
+@endsection
+
+=============================
+resources/views/users/create.blade.php
+=============================
+
+@extends('layouts.app')
+
+@section('title', 'Create User')
+
+@section('content')
+<div class="card">
+    <div class="card-header">
+        <h3>Create New User</h3>
+    </div>
+    <div class="card-body">
+        <form action="{{ route('users.store') }}" method="POST">
+            @csrf
+            <div class="mb-3">
+                <label>Full Name *</label>
+                <input type="text" name="fullname" class="form-control" required>
+            </div>
+            <div class="mb-3">
+                <label>Email *</label>
+                <input type="email" name="email" class="form-control" required>
+            </div>
+            <div class="mb-3">
+                <label>Password *</label>
+                <input type="password" name="password" class="form-control" required>
+            </div>
+            <div class="mb-3">
+                <label>Role *</label>
+                <select name="role" class="form-control" required>
+                    <option value="worker">Worker</option>
+                    <option value="engineer">Engineer</option>
+                    <option value="admin">Admin</option>
+                </select>
+            </div>
+            <div class="mb-3">
+                <label>Department</label>
+                <input type="text" name="department" class="form-control">
+            </div>
+            <div class="mb-3">
+                <label>Position</label>
+                <input type="text" name="position" class="form-control">
+            </div>
+            <div class="mb-3">
+                <label>Photo URL</label>
+                <input type="text" name="photo" class="form-control" placeholder="https://example.com/photo.jpg">
+            </div>
+            <button type="submit" class="btn btn-primary">Create User</button>
+            <a href="{{ route('users.index') }}" class="btn btn-secondary">Cancel</a>
+        </form>
+    </div>
+</div>
+@endsection
+
+=============================
+resources/views/users/user_api_endpoints.blade.php
+=============================
+
+
+@extends('layouts.app')
+
+@section('title', 'API Documentation')
+
+@section('content')
+<div class="card">
+    <div class="card-header bg-primary text-white">
+        <h3>API Endpoints Documentation</h3>
+    </div>
+    <div class="card-body">
+        <div class="alert alert-info">
+            <strong>Base URL:</strong> http://localhost:8000/api
+        </div>
+        
+        <h4>Authentication Endpoints</h4>
+        <table class="table table-bordered">
+            <thead class="table-dark">
+                <tr><th>Method</th><th>Endpoint</th><th>Description</th><th>Auth Required</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>POST</td><td>/register</td><td>User Registration</td><td>No</td></tr>
+                <tr><td>POST</td><td>/login</td><td>User Login</td><td>No</td></tr>
+                <tr><td>GET</td><td>/profile</td><td>Get User Profile</td><td>Yes</td></tr>
+                <tr><td>GET</td><td>/admin-dashboard</td><td>Admin Dashboard</td><td>Yes (Admin)</td></tr>
+                <tr><td>GET</td><td>/engineer-dashboard</td><td>Engineer Dashboard</td><td>Yes (Engineer)</td></tr>
+                <tr><td>GET</td><td>/worker-dashboard</td><td>Worker Dashboard</td><td>Yes (Worker)</td></tr>
+                <tr><td>POST</td><td>/logout</td><td>User Logout</td><td>Yes</td></tr>
+            </tbody>
+        </table>
+
+        <h4>User CRUD Endpoints</h4>
+        <table class="table table-bordered">
+            <thead class="table-dark">
+                <tr><th>Method</th><th>Endpoint</th><th>Description</th><th>Auth Required</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>GET</td><td>/users</td><td>Get all users</td><td>Yes</td></tr>
+                <tr><td>POST</td><td>/users</td><td>Create new user</td><td>Yes</td></tr>
+                <tr><td>GET</td><td>/users/{id}</td><td>Get user by ID</td><td>Yes</td></tr>
+                <tr><td>PUT</td><td>/users/{id}</td><td>Update user</td><td>Yes</td></tr>
+                <tr><td>DELETE</td><td>/users/{id}</td><td>Delete user</td><td>Yes</td></tr>
+            </tbody>
+        </table>
+
+        <div class="alert alert-success mt-3">
+            <strong>Postman Collection Setup:</strong><br>
+            1. Set Authorization Header: Bearer {token}<br>
+            2. Content-Type: application/json<br>
+            3. Accept: application/json
+        </div>
+    </div>
+</div>
+@endsection
+
+=============================
+Step 9: Routes
+=============================
+
+routes/api.php
+
+<?php
+
+use App\Http\Controllers\API\AuthController;
+use App\Http\Controllers\API\UserController;
+use Illuminate\Support\Facades\Route;
+use App\Http\Middleware\JwtMiddleware;
+use App\Http\Middleware\RoleMiddleware;
+
+// Public routes
+Route::post('/register', [AuthController::class, 'register']);
+Route::post('/login', [AuthController::class, 'login']);
+
+// Protected routes
+Route::middleware([JwtMiddleware::class])->group(function () {
+    // Auth routes
+    Route::get('/profile', [AuthController::class, 'profile']);
+    Route::post('/logout', [AuthController::class, 'logout']);
+    
+    // Role-based dashboards
+    Route::get('/admin-dashboard', [AuthController::class, 'adminDashboard'])
+        ->middleware(RoleMiddleware::class . ':admin');
+    
+    Route::get('/engineer-dashboard', [AuthController::class, 'engineerDashboard'])
+        ->middleware(RoleMiddleware::class . ':engineer,admin');
+    
+    Route::get('/worker-dashboard', [AuthController::class, 'workerDashboard'])
+        ->middleware(RoleMiddleware::class . ':worker,engineer,admin');
+    
+    // User CRUD operations
+    Route::apiResource('users', UserController::class);
+});
+
+=============================
+routes/web.php
+=============================
+
+<?php
+
+use App\Http\Controllers\Web\UserWebController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', function () {
+    return redirect()->route('users.index');
+});
+
+Route::prefix('users')->name('users.')->group(function () {
+    Route::get('/', [UserWebController::class, 'index'])->name('index');
+    Route::get('/create', [UserWebController::class, 'create'])->name('create');
+    Route::post('/', [UserWebController::class, 'store'])->name('store');
+    Route::get('/{id}/edit', [UserWebController::class, 'edit'])->name('edit');
+    Route::put('/{id}', [UserWebController::class, 'update'])->name('update');
+    Route::get('/{id}', [UserWebController::class, 'details'])->name('details');
+    Route::delete('/{id}', [UserWebController::class, 'destroy'])->name('destroy');
+    Route::get('/api-endpoints', [UserWebController::class, 'apiEndpoints'])->name('api-endpoints');
+});
+
+
+=============================
+Step 10: JWT Config  for Laravel 12
+=============================
+
+<?php
+
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Foundation\Configuration\Middleware;
+use App\Http\Middleware\JwtMiddleware;
+use App\Http\Middleware\RoleMiddleware;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
+        commands: __DIR__.'/../routes/console.php',
+        health: '/up',
+    )
+    ->withMiddleware(function (Middleware $middleware) {
+        // Register middleware aliases
+        $middleware->alias([
+            'jwt.auth' => JwtMiddleware::class,
+            'role' => RoleMiddleware::class,
+        ]);
+        
+        // Add global middleware if needed
+        $middleware->append([
+            // \Illuminate\Http\Middleware\TrustHosts::class,
+        ]);
+        
+        // Configure API middleware group
+        $middleware->group('api', [
+            \Illuminate\Routing\Middleware\SubstituteBindings::class,
+        ]);
+        
+        // Configure web middleware group
+        $middleware->group('web', [
+            \Illuminate\Cookie\Middleware\EncryptCookies::class,
+            \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+            \Illuminate\Session\Middleware\StartSession::class,
+            \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+            \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
+            \Illuminate\Routing\Middleware\SubstituteBindings::class,
+        ]);
+    })
+    ->withExceptions(function (Exceptions $exceptions) {
+        // Configure JWT exception handling
+        $exceptions->render(function (\Tymon\JWTAuth\Exceptions\JWTException $e, $request) {
+            if ($request->is('api/*')) {
+                return response()->json([
+                    'error' => 'Token error: ' . $e->getMessage()
+                ], 401);
+            }
+        });
+        
+        $exceptions->render(function (\Tymon\JWTAuth\Exceptions\TokenExpiredException $e, $request) {
+            if ($request->is('api/*')) {
+                return response()->json([
+                    'error' => 'Token has expired'
+                ], 401);
+            }
+        });
+        
+        $exceptions->render(function (\Tymon\JWTAuth\Exceptions\TokenInvalidException $e, $request) {
+            if ($request->is('api/*')) {
+                return response()->json([
+                    'error' => 'Token is invalid'
+                ], 401);
+            }
+        });
+    })->create();
+
+=============================
+Step 11:config/jwt.php
+=============================
+
+<?php
+
+return [
+    /*
+    |--------------------------------------------------------------------------
+    | JWT Secret Key
+    |--------------------------------------------------------------------------
+    */
+    'secret' => env('JWT_SECRET'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | JWT keys
+    |--------------------------------------------------------------------------
+    */
+    'keys' => [
+        'public' => env('JWT_PUBLIC_KEY'),
+        'private' => env('JWT_PRIVATE_KEY'),
+        'passphrase' => env('JWT_PASSPHRASE'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | JWT time to live (minutes)
+    |--------------------------------------------------------------------------
+    */
+    'ttl' => env('JWT_TTL', 60),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Refresh time to live (minutes)
+    |--------------------------------------------------------------------------
+    */
+    'refresh_ttl' => env('JWT_REFRESH_TTL', 20160),
+
+    /*
+    |--------------------------------------------------------------------------
+    | JWT hashing algorithm
+    |--------------------------------------------------------------------------
+    */
+    'algo' => env('JWT_ALGO', 'HS256'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Required claims
+    |--------------------------------------------------------------------------
+    */
+    'required_claims' => [
+        'iss',
+        'iat',
+        'exp',
+        'nbf',
+        'sub',
+        'jti',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Blacklist enabled
+    |--------------------------------------------------------------------------
+    */
+    'blacklist_enabled' => env('JWT_BLACKLIST_ENABLED', true),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Blacklist grace period
+    |--------------------------------------------------------------------------
+    */
+    'blacklist_grace_period' => env('JWT_BLACKLIST_GRACE_PERIOD', 0),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Providers
+    |--------------------------------------------------------------------------
+    */
+    'providers' => [
+        'jwt' => Tymon\JWTAuth\Providers\JWT\Lcobucci::class,
+        'auth' => Tymon\JWTAuth\Providers\Auth\Illuminate::class,
+        'storage' => Tymon\JWTAuth\Providers\Storage\Illuminate::class,
+    ],
+
+];
+
+=============================
+Step 12: config/auth.php
+
+
+<?php
+
+return [
+
+    'defaults' => [
+        'guard' => 'api',
+        'passwords' => 'users',
+    ],
+
+    'guards' => [
+        'web' => [
+            'driver' => 'session',
+            'provider' => 'users',
+        ],
+        
+        'api' => [
+            'driver' => 'jwt', // Use JWT driver
+            'provider' => 'users',
+        ],
+    ],
+
+    'providers' => [
+        'users' => [
+            'driver' => 'eloquent',
+            'model' => App\Models\User::class,
+        ],
+    ],
+
+    'passwords' => [
+        'users' => [
+            'provider' => 'users',
+            'table' => 'password_reset_tokens',
+            'expire' => 60,
+            'throttle' => 60,
+        ],
+    ],
+
+    'password_timeout' => 10800,
+
+];
+
+
+=======================================
+
+Step 13: env config
+
+
+# JWT Configuration
+JWT_SECRET=your-super-secret-jwt-key-here
+JWT_TTL=60
+JWT_REFRESH_TTL=20160
+JWT_ALGO=HS256
+JWT_BLACKLIST_ENABLED=true
+
+# Generate JWT secret key
+# Run: php artisan jwt:secret
+
+
+
+
+=============================================
+
+
+
+Postman API Testing Results
+1. User Registration (POST /api/register)
+Request Body:
+
+json
+{
+    "fullname": "John Doe",
+    "email": "john@example.com",
+    "password": "password123",
+    "password_confirmation": "password123",
+    "role": "engineer",
+    "department": "Engineering",
+    "position": "Senior Engineer"
+}
+Response (201 Created):
+
+json
+{
+    "message": "User registered successfully",
+    "user": {
+        "id": 1,
+        "fullname": "John Doe",
+        "email": "john@example.com",
+        "role": "engineer",
+        "department": "Engineering",
+        "position": "Senior Engineer",
+        "photo": null,
+        "updated_at": "2024-01-01T10:00:00.000000Z",
+        "created_at": "2024-01-01T10:00:00.000000Z"
+    },
+    "token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9..."
+}
+
+
+=============================
+2. User Login (POST /api/login)
+=============================
+
+Request Body:
+
+json
+{
+    "email": "john@example.com",
+    "password": "password123"
+}
+Response (200 OK):
+
+json
+{
+    "message": "Login successful",
+    "user": {
+        "id": 1,
+        "fullname": "John Doe",
+        "email": "john@example.com",
+        "role": "engineer"
+    },
+    "token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...",
+    "token_type": "bearer",
+    "expires_in": 3600
+}
+
+=============================
+3. Get Profile (GET /api/profile)
+=============================
+Headers:
+
+text
+Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...
+Response (200 OK):
+
+json
+{
+    "user": {
+        "id": 1,
+        "fullname": "John Doe",
+        "email": "john@example.com",
+        "role": "engineer",
+        "department": "Engineering",
+        "position": "Senior Engineer"
+    }
+}
+4. Admin Dashboard (GET /api/admin-dashboard)
+Response (200 OK):
+
+json
+{
+    "message": "Welcome to Admin Dashboard",
+    "stats": {
+        "total_users": 5,
+        "total_admins": 1,
+        "total_engineers": 2,
+        "total_workers": 2
+    },
+    "users": [
+        {
+            "id": 1,
+            "fullname": "John Doe",
+            "email": "john@example.com",
+            "role": "engineer"
+        }
+    ]
+}
+5. Engineer Dashboard (GET /api/engineer-dashboard)
+Response (200 OK):
+
+json
+{
+    "message": "Welcome to Engineer Dashboard",
+    "users": [
+        {
+            "id": 2,
+            "fullname": "Jane Smith",
+            "email": "jane@example.com",
+            "role": "worker"
+        }
+    ]
+}
+6. Get All Users (GET /api/users)
+Response (200 OK):
+
+json
+{
+    "users": [
+        {
+            "id": 1,
+            "fullname": "John Doe",
+            "email": "john@example.com",
+            "role": "engineer"
+        },
+        {
+            "id": 2,
+            "fullname": "Jane Smith",
+            "email": "jane@example.com",
+            "role": "worker"
+        }
+    ]
+}
+7. Create User (POST /api/users)
+Request Body:
+
+json
+{
+    "fullname": "New User",
+    "email": "new@example.com",
+    "password": "password123",
+    "role": "worker",
+    "department": "Operations",
+    "position": "Team Lead"
+}
+Response (201 Created):
+
+json
+{
+    "message": "User created successfully",
+    "user": {
+        "id": 3,
+        "fullname": "New User",
+        "email": "new@example.com",
+        "role": "worker"
+    }
+}
+8. Update User (PUT /api/users/1)
+Request Body:
+
+json
+{
+    "fullname": "John Updated",
+    "position": "Lead Engineer"
+}
+Response (200 OK):
+
+json
+{
+    "message": "User updated successfully",
+    "user": {
+        "id": 1,
+        "fullname": "John Updated",
+        "email": "john@example.com",
+        "position": "Lead Engineer"
+    }
+}
+9. Delete User (DELETE /api/users/3)
+Response (200 OK):
+
+json
+{
+    "message": "User deleted successfully"
+}
+10. Logout (POST /api/logout)
+Headers:
+
+text
+Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...
+Response (200 OK):
+
+json
+{
+    "message": "Successfully logged out"
+}
+Error Responses
+Invalid Credentials (401):
+json
+{
+    "error": "Invalid credentials"
+}
+Unauthorized Access (403):
+json
+{
+    "error": "Unauthorized - Insufficient permissions"
+}
+Token Expired (401):
+json
+{
+    "error": "Token is Expired"
+}
+Validation Error (400):
+json
+{
+    "errors": {
+        "email": ["The email has already been taken."],
+        "password": ["The password confirmation does not match."]
+    }
+}
+Postman Collection Setup
+Create Environment Variables:
+
+base_url: http://localhost:8000/api
+
+token: (will be set automatically)
+
+Pre-request Script for Authentication:
+
+javascript
+if (pm.request.url.toString().includes('/login') || pm.request.url.toString().includes('/register')) {
+    // Skip token for auth endpoints
+} else {
+    const token = pm.environment.get('token');
+    if (token) {
+        pm.request.headers.add({
+            key: 'Authorization',
+            value: `Bearer ${token}`
+        });
+    }
+}
+Tests for Login:
+
+javascript
+if (pm.response.code === 200) {
+    const response = pm.response.json();
+    pm.environment.set('token', response.token);
+}
+Running the Application
+bash
+# Start the development server
+php artisan serve
+
+# Access web interface
+http://localhost:8000/users
+
+# API Base URL
+http://localhost:8000/api
